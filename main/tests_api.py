@@ -6,7 +6,7 @@ from rest_framework import status
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient, APITestCase
 
-from main.models import BlogPost, Project
+from main.models import BlogPost, Experience, Project
 
 
 class ProjectAPITest(APITestCase):
@@ -633,3 +633,142 @@ class TokenAuthAPITest(APITestCase):
     def test_cors_headers_for_flutter_web(self):
         response = self.client.get(self.list_url, HTTP_ORIGIN="http://localhost:54321")
         self.assertEqual(response["Access-Control-Allow-Origin"], "*")
+
+
+class ExperienceAPITest(APITestCase):
+    """Experience endpoints used by the mobile app (Assignment 9)."""
+
+    def setUp(self):
+        self.owner = User.objects.create_superuser(
+            username="owner", password="test-password", email="owner@example.com",
+        )
+        self.visitor = User.objects.create_user(username="visitor", password="test-password")
+        self.owner_token = Token.objects.create(user=self.owner)
+        self.visitor_token = Token.objects.create(user=self.visitor)
+        self.experience = Experience.objects.create(
+            title="IDS Teaching Assistant", description="Guided lab sessions.",
+            category="part-time",
+        )
+        self.list_url = reverse("api:experience-list")
+        self.detail_url = reverse("api:experience-detail", args=[self.experience.id])
+        self.payload = {
+            "title": "Software Engineer Intern",
+            "description": "Built internal tools in Flutter.",
+            "category": "internship",
+            "thumbnail": "https://example.com/thumb.png",
+            "ended_at": "2026-11-01T00:00:00Z",
+        }
+
+    def use_token(self, token):
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+
+    def test_public_list_and_detail(self):
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(
+            set(response.data[0]),
+            {"id", "title", "description", "category", "thumbnail", "started_at", "ended_at"},
+        )
+        self.assertIsNone(response.data[0]["ended_at"])
+        self.assertEqual(response.data[0]["thumbnail"], "")
+
+        response = self.client.get(self.detail_url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["title"], "IDS Teaching Assistant")
+
+    def test_list_is_newest_first(self):
+        newer = Experience.objects.create(title="Newer", description="Later role.")
+        response = self.client.get(self.list_url)
+        self.assertEqual(response.data[0]["id"], str(newer.id))
+
+    def test_anonymous_write_returns_401(self):
+        response = self.client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(response["WWW-Authenticate"], "Token")
+        response = self.client.delete(self.detail_url)
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(Experience.objects.count(), 1)
+
+    def test_visitor_token_cannot_write(self):
+        self.use_token(self.visitor_token)
+        response = self.client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        response = self.client.delete(self.detail_url)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(Experience.objects.count(), 1)
+
+    def test_owner_token_can_create_without_csrf(self):
+        client = APIClient(enforce_csrf_checks=True)
+        client.credentials(HTTP_AUTHORIZATION=f"Token {self.owner_token.key}")
+        fake_id = str(uuid.uuid4())
+        response = client.post(
+            self.list_url,
+            {**self.payload, "id": fake_id, "started_at": "2000-01-01T00:00:00Z"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        created = Experience.objects.get(title="Software Engineer Intern")
+        # id and started_at are set by the server, never by the client
+        self.assertNotEqual(str(created.id), fake_id)
+        self.assertNotEqual(created.started_at.year, 2000)
+        self.assertEqual(response.data["category"], "internship")
+        self.assertEqual(response.data["ended_at"], "2026-11-01T00:00:00Z")
+
+    def test_optional_fields_can_be_left_out(self):
+        self.use_token(self.owner_token)
+        response = self.client.post(
+            self.list_url,
+            {"title": "Volunteer", "description": "Helped out.", "ended_at": None},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["category"], "full-time")
+        self.assertEqual(response.data["thumbnail"], "")
+        self.assertIsNone(response.data["ended_at"])
+
+    def test_invalid_input_returns_400(self):
+        self.use_token(self.owner_token)
+        for field, value in [
+            ("title", "<b></b>"),
+            ("description", "   "),
+            ("category", "Internship"),
+            ("thumbnail", "www.example.com/thumb.png"),
+            ("ended_at", "not a date"),
+        ]:
+            with self.subTest(field=field):
+                response = self.client.post(
+                    self.list_url, {**self.payload, field: value}, format="json",
+                )
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn(field, response.data)
+        self.assertEqual(Experience.objects.count(), 1)
+
+    def test_html_tags_are_stripped(self):
+        self.use_token(self.owner_token)
+        response = self.client.post(
+            self.list_url,
+            {**self.payload, "title": "<i>Intern</i>", "description": "<p>Built tools.</p>"},
+            format="json",
+        )
+        self.assertEqual(response.data["title"], "Intern")
+        self.assertEqual(response.data["description"], "Built tools.")
+
+    def test_owner_can_patch_and_delete(self):
+        self.use_token(self.owner_token)
+        response = self.client.patch(self.detail_url, {"category": "volunteer"}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["category"], "volunteer")
+
+        response = self.client.delete(self.detail_url)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Experience.objects.exists())
+
+        response = self.client.delete(self.detail_url)
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_revoked_token_is_rejected(self):
+        self.use_token(self.owner_token)
+        self.owner_token.delete()
+        response = self.client.post(self.list_url, self.payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
