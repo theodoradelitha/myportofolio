@@ -373,3 +373,24 @@ For this assignment, my prompting strategy focused on understanding how Django R
 - *why does SessionAuthentication require a CSRF token for POST, PUT, PATCH, and DELETE requests?*
 - *how can i test API permissions and CSRF protection using APITestCase and APIClient?*
 - *how can i update my existing js frontend to use drf endpoints without reloading the page?*
+
+---
+
+### Tutorial 10 & Assignment 9: API for the Flutter app
+
+The Flutter app ([myportofolio_mobile](https://github.com/theodoradelitha/myportofolio_mobile)) talks to the same `/api/v1/` API. Tutorial 10 added token login for it, and Assignment 9 added a DRF API for the Experience section so the app's Add Experience form saves to Django.
+
+| Method | Endpoint | Action | Who can do it |
+|---|---|---|---|
+| POST | `/api/v1/auth/token/` | Exchange username + password for a token | Everyone |
+| POST | `/api/v1/auth/logout/` | Delete the caller's token (204) | Logged-in users |
+| GET | `/api/v1/experiences/` | List experiences, newest first | Everyone |
+| POST | `/api/v1/experiences/` | Add an experience | Superuser |
+| GET | `/api/v1/experiences/<uuid>/` | Experience detail | Everyone |
+| PUT / PATCH | `/api/v1/experiences/<uuid>/` | Update an experience | Superuser |
+| DELETE | `/api/v1/experiences/<uuid>/` | Delete an experience | Superuser |
+
+* `DEFAULT_AUTHENTICATION_CLASSES` lists `TokenAuthentication` (sent by the app as `Authorization: Token <key>`) before `SessionAuthentication` (used by the website), so a write without credentials gets `401` instead of `403`.
+* `ExperienceSerializer` exposes `id`, `title`, `description`, `category`, `thumbnail`, `started_at` and `ended_at`. `id` and `started_at` are read-only because Django sets them. `category` takes the stored choice value (`internship`, `resesarch`, `volunteer`, `part-time`, `full-time`, `freelance`). Title, description and thumbnail are cleaned with the same `strip_tags` rules as `ExperienceForm`.
+* `django-cors-headers` allows the Flutter web build (Chrome) to call the API during development.
+* The Experience API tests are in `ExperienceAPITest` in `main/tests_api.py`.
