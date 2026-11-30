@@ -1,7 +1,7 @@
 from django.utils.html import strip_tags
 from rest_framework import serializers
 
-from main.models import BlogPost, Project
+from main.models import BlogPost, Experience, Project
 
 
 class ProjectSerializer(serializers.ModelSerializer):
@@ -102,3 +102,32 @@ class BlogPostSerializer(serializers.ModelSerializer):
 
     def get_starred_by_names(self, obj):
         return ", ".join(user.username for user in obj.starred_by.all())
+
+
+class ExperienceSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Experience
+        fields = [
+            "id", "title", "description", "category",
+            "thumbnail", "started_at", "ended_at",
+        ]
+        # started_at is filled in by Django (auto_now_add) when a row is created
+        read_only_fields = ["id", "started_at"]
+
+    # Same cleaning rules as ExperienceForm, which doesn't run for API requests.
+    def validate_title(self, value):
+        title = strip_tags(value).strip()
+        if not title:
+            raise serializers.ValidationError("Experience title can't contain only HTML tags.")
+        return title
+
+    def validate_description(self, value):
+        description = strip_tags(value).strip()
+        if not description:
+            raise serializers.ValidationError(
+                "Experience description can't contain only HTML tags."
+            )
+        return description
+
+    def validate_thumbnail(self, value):
+        return strip_tags(value).strip()

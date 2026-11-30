@@ -13,6 +13,11 @@ class IsPortfolioOwnerOrReadOnly(BasePermission):
         )
 
 
+class IsExperienceOwnerOrReadOnly(IsPortfolioOwnerOrReadOnly):
+    # Same rule as projects: everyone can read, only the superuser can write.
+    message = "Only the portfolio owner can change experiences."
+
+
 class IsPortfolioOwnerOrEditorOrReadOnly(BasePermission):
     """
     Blog API roles from Assignment 4:
